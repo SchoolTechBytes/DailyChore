@@ -15,6 +15,12 @@ My purpose was to build a small but complete app that is useful at home, while p
 
 [Software Demo Video](https://youtu.be/EixlpOgyXIk)
 
+# Cloud Database
+
+{Describe the cloud database you are using.}
+
+{Describe the structure of the database that you created.}
+
 # Development Environment
 
 * Android Studio, Android Emulator (API 37), Gradle 9.6 with Android Gradle Plugin 9.5.1

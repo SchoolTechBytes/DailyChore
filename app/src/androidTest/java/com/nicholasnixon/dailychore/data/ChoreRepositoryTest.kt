@@ -1,17 +1,12 @@
 package com.nicholasnixon.dailychore.data
 
-import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import com.nicholasnixon.dailychore.data.database.AppDatabase
-import com.nicholasnixon.dailychore.data.entities.Reward
-import com.nicholasnixon.dailychore.data.repository.ChoreRepository
+import com.nicholasnixon.dailychore.data.model.Reward
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -21,32 +16,24 @@ import org.junit.runner.RunWith
 import java.util.Date
 
 /**
- * Runs on an emulator/device. Uses an in-memory database, so it never touches the real app data
- * and is thrown away after each test.
+ * Checks the data rules (once per day, no overspending, deleting keeps points) using the
+ * in-memory FakeChoreRepository. The Firestore version keeps the same rules the same way
+ * (same "{choreId}_{date}" ids, same mutex); it's checked by hand in the Firebase console.
  */
 @RunWith(AndroidJUnit4::class)
 class ChoreRepositoryTest {
 
-    private lateinit var db: AppDatabase
-    private lateinit var repository: ChoreRepository
+    private lateinit var repository: FakeChoreRepository
 
     // A fake clock the tests can move forward ("pretend it's tomorrow").
     private var now = Date()
 
     @Before
     fun setUp() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
-        repository = ChoreRepository(
-            db.choreDao(), db.rewardDao(), db.pointsDao(), db.resetDao(),
-            clock = { now }
-        )
+        repository = FakeChoreRepository(clock = { now })
     }
 
-    @After
-    fun tearDown() {
-        db.close()
-    }
+    private suspend fun doneToday() = repository.completedIdsOn(repository.today()).first()
 
     // runBlocking lets a normal test call suspend functions.
     @Test
@@ -58,7 +45,7 @@ class ChoreRepositoryTest {
         repository.completeChore(chore) // second tick on the same day is ignored
 
         assertEquals(5, repository.balance.first())
-        assertEquals(listOf(chore.id), repository.completedTodayIds().first())
+        assertEquals(setOf(chore.id), doneToday())
 
         repository.undoChore(chore)
         assertEquals(0, repository.balance.first())
@@ -69,14 +56,14 @@ class ChoreRepositoryTest {
         repository.addChore("Feed dog", 10)
         repository.completeChore(repository.chores.first().single())
 
-        assertFalse(repository.redeemReward(Reward(title = "Movie night", cost = 50)))
+        assertFalse(repository.redeemReward(Reward("r1", "Movie night", 50)))
         assertEquals(10, repository.balance.first())
 
-        assertTrue(repository.redeemReward(Reward(title = "Sticker", cost = 4)))
+        assertTrue(repository.redeemReward(Reward("r2", "Sticker", 4)))
         assertEquals(6, repository.balance.first())
     }
 
-    // Double-tap: two completes at the same moment (on background threads) only count once.
+    // Double-tap: completes at the same moment (on background threads) only count once.
     @Test
     fun doubleTapCompleteOnlyCountsOnce() = runBlocking {
         repository.addChore("Make bed", 5)
@@ -92,7 +79,7 @@ class ChoreRepositoryTest {
     fun doubleTapRedeemCannotOverspend() = runBlocking {
         repository.addChore("Make bed", 5)
         repository.completeChore(repository.chores.first().single())
-        val sticker = Reward(title = "Sticker", cost = 5)
+        val sticker = Reward("r1", "Sticker", 5)
 
         val results = List(2) { async(Dispatchers.Default) { repository.redeemReward(sticker) } }.awaitAll()
 
@@ -108,20 +95,45 @@ class ChoreRepositoryTest {
 
         now = Date(now.time + 24L * 60 * 60 * 1000) // tomorrow
 
-        assertEquals(emptyList<Long>(), repository.completedTodayIds().first())
+        assertEquals(emptySet<String>(), doneToday())
         assertEquals(5, repository.balance.first())
     }
 
     @Test
-    fun eraseAllRemovesEverything() = runBlocking {
+    fun editingChangesTheItemButNotPointsEarned() = runBlocking {
         repository.addChore("Make bed", 5)
         repository.addReward("Sticker", 5)
-        repository.completeChore(repository.chores.first().single())
+        val chore = repository.chores.first().single()
+        repository.completeChore(chore)
 
-        repository.eraseAll()
+        repository.updateChore(chore.copy(title = "Make the bed", points = 8))
+        repository.updateReward(repository.rewards.first().single().copy(cost = 3))
+
+        assertEquals("Make the bed", repository.chores.first().single().title)
+        assertEquals(3, repository.rewards.first().single().cost)
+        assertEquals(5, repository.balance.first()) // earned before the edit
+    }
+
+    @Test
+    fun deletingChoreKeepsItsPoints() = runBlocking {
+        repository.addChore("Make bed", 5)
+        val chore = repository.chores.first().single()
+        repository.completeChore(chore)
+
+        repository.deleteChore(chore)
 
         assertTrue(repository.chores.first().isEmpty())
-        assertTrue(repository.rewards.first().isEmpty())
-        assertEquals(0, repository.balance.first())
+        assertEquals(5, repository.balance.first())
+    }
+
+    @Test
+    fun listsAreSortedLikeBefore() = runBlocking {
+        repository.addChore("walk dog", 1)
+        repository.addChore("Brush teeth", 1)
+        repository.addReward("Movie", 50)
+        repository.addReward("Sticker", 5)
+
+        assertEquals(listOf("Brush teeth", "walk dog"), repository.chores.first().map { it.title })
+        assertEquals(listOf("Sticker", "Movie"), repository.rewards.first().map { it.title })
     }
 }

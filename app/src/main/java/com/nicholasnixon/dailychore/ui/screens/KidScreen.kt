@@ -44,7 +44,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nicholasnixon.dailychore.R
-import com.nicholasnixon.dailychore.data.entities.Chore
+import com.nicholasnixon.dailychore.data.model.Chore
 import com.nicholasnixon.dailychore.ui.theme.DailyChoreTheme
 import com.nicholasnixon.dailychore.viewmodel.ChoreUiState
 
@@ -219,9 +219,9 @@ private fun KidScreenPreview() {
     DailyChoreTheme {
         KidScreen(
             state = ChoreUiState(
-                chores = listOf(Chore(1, "Make bed", 5), Chore(2, "Feed dog", 10)),
+                chores = listOf(Chore("1", "Make bed", 5), Chore("2", "Feed dog", 10)),
                 balance = 15,
-                completedTodayIds = setOf(1)
+                completedTodayIds = setOf("1")
             ),
             onToggleChore = {}
         )

@@ -16,11 +16,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -34,11 +38,19 @@ import com.nicholasnixon.dailychore.viewmodel.ChoreViewModel
 
 /**
  * The whole app: a bottom bar with 3 tabs, and the current screen above it.
+ * Only shown once the parent is signed in (see MainActivity). [signedInEmail] and [onSignOut]
+ * are passed on to the Parent screen's Account card.
+ *
+ * [vm] is one ViewModel shared by all three screens, so they all see the same data. The app
+ * uses the default (built by ChoreViewModel.Factory with the Firestore repository); tests pass
+ * one built on FakeChoreRepository, so they don't need to sign in.
  */
 @Composable
-fun DailyChoreApp() {
-    // One ViewModel shared by all three screens, so they all see the same data.
-    val vm: ChoreViewModel = viewModel(factory = ChoreViewModel.Factory)
+fun DailyChoreApp(
+    signedInEmail: String?,
+    onSignOut: () -> Unit,
+    vm: ChoreViewModel = viewModel(factory = ChoreViewModel.Factory)
+) {
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
 
@@ -50,6 +62,22 @@ fun DailyChoreApp() {
         val text = message ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(text)
         vm.clearMessage()
+    }
+
+    // --- Change notifications: changes made on another device or in the Firebase console ---
+    // repeatOnLifecycle(STARTED) collects only while the app is on screen. When it goes to the
+    // background the collection stops, which removes the Firestore listeners; coming back starts
+    // them again (and skips the initial load again).
+    // Each batch is shown in its own coroutine (launch), so a snackbar that's still showing
+    // doesn't hold up the next change. The SnackbarHostState queues them one after another.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val resources = LocalResources.current
+    LaunchedEffect(vm, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            vm.remoteChanges.collect { batch ->
+                launch { snackbarHostState.showSnackbar(snackbarText(batch, resources)) }
+            }
+        }
     }
 
     // The navController remembers which screen we're on and the back stack.
@@ -112,6 +140,9 @@ fun DailyChoreApp() {
             navController = navController,
             uiState = uiState,
             viewModel = vm,
+            signedInEmail = signedInEmail,
+            // Lock the Parent tab too, so the next person to sign in has to enter the PIN.
+            onSignOut = { vm.lockParent(); onSignOut() },
             modifier = Modifier.padding(innerPadding)
         )
     }

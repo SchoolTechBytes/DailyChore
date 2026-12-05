@@ -29,7 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nicholasnixon.dailychore.R
-import com.nicholasnixon.dailychore.data.entities.Reward
+import com.nicholasnixon.dailychore.data.model.Reward
 import com.nicholasnixon.dailychore.ui.theme.DailyChoreTheme
 import com.nicholasnixon.dailychore.viewmodel.ChoreUiState
 
@@ -161,7 +161,7 @@ private fun RewardsScreenPreview() {
     DailyChoreTheme {
         RewardsScreen(
             state = ChoreUiState(
-                rewards = listOf(Reward(1, "Sticker", 5), Reward(2, "Movie night", 50)),
+                rewards = listOf(Reward("1", "Sticker", 5), Reward("2", "Movie night", 50)),
                 balance = 12
             ),
             onRedeem = {}

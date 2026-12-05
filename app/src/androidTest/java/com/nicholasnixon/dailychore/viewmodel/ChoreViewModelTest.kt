@@ -1,18 +1,22 @@
 ﻿package com.nicholasnixon.dailychore.viewmodel
 
-import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.nicholasnixon.dailychore.data.database.AppDatabase
-import com.nicholasnixon.dailychore.data.entities.Reward
-import com.nicholasnixon.dailychore.data.repository.ChoreRepository
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.nicholasnixon.dailychore.R
+import com.nicholasnixon.dailychore.data.FakeChoreRepository
+import com.nicholasnixon.dailychore.data.model.RemoteChange
+import com.nicholasnixon.dailychore.data.model.Reward
 import com.nicholasnixon.dailychore.data.repository.PinRepository
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -20,36 +24,37 @@ import org.junit.runner.RunWith
 import java.util.Date
 
 /**
- * Checks the ViewModel against a real (in-memory) database and a test-only PIN file.
- * Runs on an emulator/device.
+ * Checks the ViewModel against the in-memory FakeChoreRepository and a test-only PIN file.
+ * Runs on an emulator/device (PinRepository needs Android's SharedPreferences).
  */
 @RunWith(AndroidJUnit4::class)
 class ChoreViewModelTest {
 
-    private lateinit var db: AppDatabase
+    private lateinit var repository: FakeChoreRepository
     private lateinit var pins: PinRepository
     private lateinit var vm: ChoreViewModel
     private var now = Date() // fake clock
 
+    // Pretend parent account: "secret" is the right password. Anything else fails the way
+    // Firebase does for a wrong password.
+    private val fakeCheckPassword: (String, (Exception?) -> Unit) -> Unit = { password, onResult ->
+        onResult(if (password == "secret") null else FirebaseAuthInvalidCredentialsException("ERROR_WRONG_PASSWORD", "wrong"))
+    }
+
     @Before
     fun setUp() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
-        val repository = ChoreRepository(
-            db.choreDao(), db.rewardDao(), db.pointsDao(), db.resetDao(),
-            clock = { now }
-        )
+        repository = FakeChoreRepository(clock = { now })
         pins = PinRepository(context, prefsName = "pin_vm_test").also { it.clearPin() }
         // viewModelScope uses the main thread, so create the ViewModel there.
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            vm = ChoreViewModel(repository, pins)
+            vm = ChoreViewModel(repository, pins, fakeCheckPassword)
         }
     }
 
     @After
     fun tearDown() {
         pins.clearPin()
-        db.close()
     }
 
     // Waits (max 5s) until uiState matches the condition.
@@ -66,17 +71,49 @@ class ChoreViewModelTest {
         assertEquals("Brush teeth", chore.title)
 
         vm.toggleChore(chore)
-        // Balance and "done today" come from two separate queries that can update a few ms apart,
-        // so wait until BOTH have caught up.
         val done = awaitState { it.balance == 3 && chore.id in it.completedTodayIds }
         assertEquals(setOf(chore.id), done.completedTodayIds)
     }
 
     @Test
+    fun editingChoreAndRewardUpdatesState() = runBlocking<Unit> {
+        vm.addChore("Make bed", 5)
+        vm.addReward("Sticker", 5)
+        val start = awaitState { it.chores.isNotEmpty() && it.rewards.isNotEmpty() }
+
+        vm.updateChore(start.chores.single(), "  Make the bed ", 8)
+        vm.updateReward(start.rewards.single(), "Big sticker", 7)
+        vm.updateChore(start.chores.single(), "", 8) // ignored: blank title
+
+        val after = awaitState { it.chores.single().points == 8 && it.rewards.single().cost == 7 }
+        assertEquals("Make the bed", after.chores.single().title)
+        assertEquals("Big sticker", after.rewards.single().title)
+    }
+
+    @Test
     fun redeemWithoutPointsShowsMessage() = runBlocking<Unit> {
-        vm.redeemReward(Reward(title = "Ice cream", cost = 10))
+        vm.redeemReward(Reward("r1", "Ice cream", 10))
         val msg = withTimeout(5_000) { vm.message.first { it != null } }
         assertEquals("Not enough points for Ice cream", msg)
+    }
+
+    @Test
+    fun cloudErrorsAreShownAsMessages() = runBlocking<Unit> {
+        repository.fakeErrors.emit("Couldn't save a change. Try again.")
+        val msg = withTimeout(5_000) { vm.message.first { it != null } }
+        assertEquals("Couldn't save a change. Try again.", msg)
+    }
+
+    // A change from "another device" reaches the screen through the ViewModel.
+    @Test
+    fun remoteChangesArePassedToTheScreen() = runBlocking<Unit> {
+        val change = RemoteChange(RemoteChange.Kind.POINTS, RemoteChange.Type.ADDED, "Make bed", 5)
+        // UNDISPATCHED: start listening right away, before the fake emits.
+        val received = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(5_000) { vm.remoteChanges.first() }
+        }
+        repository.fakeRemoteChanges.emit(listOf(change))
+        assertEquals(listOf(change), received.await())
     }
 
     @Test
@@ -120,17 +157,28 @@ class ChoreViewModelTest {
     }
 
     @Test
-    fun resetEverythingErasesDataAndPin() = runBlocking<Unit> {
+    fun resetPinNeedsPasswordAndKeepsData() = runBlocking<Unit> {
         vm.createPin("1234")
         vm.addChore("Make bed", 5)
         vm.addReward("Sticker", 5)
-        awaitState { it.chores.isNotEmpty() && it.rewards.isNotEmpty() }
+        val chore = awaitState { it.chores.isNotEmpty() && it.rewards.isNotEmpty() }.chores.single()
+        vm.toggleChore(chore)
+        awaitState { it.balance == 5 }
 
-        vm.resetEverything()
+        // Wrong password: error, PIN kept.
+        var error: Int? = null
+        vm.resetPin("guess") { error = it }
+        assertEquals(R.string.reset_pin_error_wrong, error)
+        assertTrue(pins.hasPin())
 
-        val after = awaitState { !it.hasPin && it.chores.isEmpty() && it.rewards.isEmpty() }
+        // Right password: PIN cleared, but chores, rewards and points are all still there.
+        vm.resetPin("secret") { error = it }
+        assertNull(error)
+        val after = awaitState { !it.hasPin }
         assertFalse(after.isParentUnlocked)
-        assertEquals(0, after.balance)
         assertFalse(pins.hasPin())
+        assertEquals(1, after.chores.size)
+        assertEquals(1, after.rewards.size)
+        assertEquals(5, after.balance)
     }
 }

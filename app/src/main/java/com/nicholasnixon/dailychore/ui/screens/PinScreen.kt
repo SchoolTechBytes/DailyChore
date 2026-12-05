@@ -16,11 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,6 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nicholasnixon.dailychore.R
@@ -42,7 +48,8 @@ import com.nicholasnixon.dailychore.viewmodel.ChoreViewModel.Companion.PIN_LENGT
 /**
  * The lock in front of the Parent screen. Two modes:
  * - no PIN yet ([hasPin] = false): type a new PIN, then type it again to confirm → [onCreatePin]
- * - PIN exists: type it → [onUnlock] says if it was right; "Forgot PIN?" → warning → [onReset]
+ * - PIN exists: type it → [onUnlock] says if it was right; "Forgot PIN?" → account password
+ *   → [onResetPin] clears this device's PIN (no data is deleted)
  *
  * The PIN is checked as soon as the 4th digit is typed, so there's no "OK" button.
  * Only what's being typed lives here (rememberSaveable keeps it on rotation); the real PIN
@@ -53,7 +60,7 @@ fun PinScreen(
     hasPin: Boolean,
     onCreatePin: (String) -> Unit,
     onUnlock: (String) -> Boolean,
-    onReset: () -> Unit,
+    onResetPin: (password: String, onResult: (errorRes: Int?) -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var entered by rememberSaveable { mutableStateOf("") }
@@ -129,27 +136,72 @@ fun PinScreen(
     }
 
     if (showResetDialog) {
-        AlertDialog(
-            onDismissRequest = { showResetDialog = false },
-            title = { Text(stringResource(R.string.reset_title)) },
-            text = { Text(stringResource(R.string.reset_message)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showResetDialog = false
-                    entered = ""
-                    errorRes = null
-                    onReset()
-                }) {
-                    Text(stringResource(R.string.reset_confirm), color = MaterialTheme.colorScheme.error)
-                }
+        ResetPinDialog(
+            onResetPin = onResetPin,
+            onDone = {
+                showResetDialog = false
+                entered = ""
+                errorRes = null
             },
-            dismissButton = {
-                TextButton(onClick = { showResetDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
+            onDismiss = { showResetDialog = false }
         )
     }
+}
+
+/**
+ * "Forgot PIN?": asks for the parent ACCOUNT password (the one used to sign in).
+ * If it's right, only this device's PIN is cleared; no data is deleted.
+ * While Firebase checks the password, the button is disabled ([checking]).
+ */
+@Composable
+private fun ResetPinDialog(
+    onResetPin: (password: String, onResult: (errorRes: Int?) -> Unit) -> Unit,
+    onDone: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var password by rememberSaveable { mutableStateOf("") }
+    var checking by rememberSaveable { mutableStateOf(false) }
+    var errorRes by rememberSaveable { mutableStateOf<Int?>(null) }
+
+    fun submit() {
+        if (checking) return
+        checking = true
+        onResetPin(password) { error ->
+            checking = false
+            if (error == null) onDone() else errorRes = error
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.reset_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.reset_message))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; errorRes = null },
+                    label = { Text(stringResource(R.string.sign_in_password)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    isError = errorRes != null
+                )
+                errorRes?.let {
+                    Text(stringResource(it), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = ::submit, enabled = !checking && password.isNotEmpty()) {
+                Text(stringResource(R.string.reset_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        }
+    )
 }
 
 /** 4 circles; the first [filled] are coloured in. Screen readers hear "2 of 4 digits entered". */
@@ -212,6 +264,6 @@ private fun PadKey(label: String, description: String? = null, onClick: () -> Un
 @Composable
 private fun PinScreenPreview() {
     DailyChoreTheme {
-        PinScreen(hasPin = true, onCreatePin = {}, onUnlock = { false }, onReset = {})
+        PinScreen(hasPin = true, onCreatePin = {}, onUnlock = { false }, onResetPin = { _, _ -> })
     }
 }

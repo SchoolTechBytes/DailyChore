@@ -1,7 +1,7 @@
 package com.nicholasnixon.dailychore.viewmodel
 
-import com.nicholasnixon.dailychore.data.entities.Chore
-import com.nicholasnixon.dailychore.data.entities.Reward
+import com.nicholasnixon.dailychore.data.model.Chore
+import com.nicholasnixon.dailychore.data.model.Reward
 
 /**
  * One snapshot of everything the screens need to draw.
@@ -13,7 +13,7 @@ data class ChoreUiState(
     val rewards: List<Reward> = emptyList(),
     val balance: Int = 0,
     // A Set makes "is this chore done today?" a quick check: chore.id in completedTodayIds
-    val completedTodayIds: Set<Long> = emptySet(),
+    val completedTodayIds: Set<String> = emptySet(),
     // Parent PIN: has one been created yet, and is the Parent screen unlocked right now?
     val hasPin: Boolean = false,
     val isParentUnlocked: Boolean = false

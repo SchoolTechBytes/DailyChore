@@ -1,0 +1,16 @@
+// Cloud Firestore security rules for Daily Chore.
+// This file is a saved copy for the README. The rules that are actually used are the ones
+// published in the Firebase console (Firestore Database -> Rules).
+// Before publishing, replace PARENT_UID with the parent's User UID (Authentication -> Users).
+//
+// Only the signed-in parent can read or write, and only inside their own users/{uid} folder.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.uid == "PARENT_UID";
+    }
+  }
+}

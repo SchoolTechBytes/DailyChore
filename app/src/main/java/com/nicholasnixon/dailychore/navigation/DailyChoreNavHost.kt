@@ -26,6 +26,8 @@ fun DailyChoreNavHost(
     navController: NavHostController,
     uiState: ChoreUiState,
     viewModel: ChoreViewModel,
+    signedInEmail: String?,
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     NavHost(
@@ -46,17 +48,21 @@ fun DailyChoreNavHost(
                 ParentScreen(
                     state = uiState,
                     onAddChore = viewModel::addChore,
+                    onEditChore = viewModel::updateChore,
                     onDeleteChore = viewModel::deleteChore,
                     onAddReward = viewModel::addReward,
+                    onEditReward = viewModel::updateReward,
                     onDeleteReward = viewModel::deleteReward,
-                    onChangePin = viewModel::changePin
+                    onChangePin = viewModel::changePin,
+                    signedInEmail = signedInEmail,
+                    onSignOut = onSignOut
                 )
             } else {
                 PinScreen(
                     hasPin = uiState.hasPin,
                     onCreatePin = viewModel::createPin,
                     onUnlock = viewModel::unlockParent,
-                    onReset = viewModel::resetEverything
+                    onResetPin = viewModel::resetPin
                 )
             }
         }
